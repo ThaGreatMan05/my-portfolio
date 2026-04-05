@@ -1,0 +1,215 @@
+1	<?php
+     2	/**
+     3	 * GitHub API Proxy
+     4	 * Fetches GitHub repository data with caching
+     5	 */
+     6	
+     7	// Set headers for JSON response
+     8	header('Content-Type: application/json');
+     9	header('Access-Control-Allow-Origin: *');
+    10	header('Access-Control-Allow-Methods: GET');
+    11	
+    12	// Configuration
+    13	$config = [
+    14	    'cache_enabled' => true,
+    15	    'cache_duration' => 3600, // 1 hour cache
+    16	    'cache_dir' => __DIR__ . '/cache',
+    17	    'per_page' => 10,
+    18	    'sort' => 'updated', // updated, created, pushed, full_name
+    19	    'direction' => 'desc'
+    20	];
+    21	
+    22	/**
+    23	 * Get cached data
+    24	 */
+    25	function getCache($key) {
+    26	    global $config;
+    27	    
+    28	    if (!$config['cache_enabled']) return null;
+    29	    
+    30	    $cacheFile = $config['cache_dir'] . '/' . $key . '.json';
+    31	    
+    32	    if (!file_exists($cacheFile)) return null;
+    33	    
+    34	    $data = json_decode(file_get_contents($cacheFile), true);
+    35	    
+    36	    if (!$data || !isset($data['timestamp'])) return null;
+    37	    
+    38	    // Check if cache is expired
+    39	    if (time() - $data['timestamp'] > $config['cache_duration']) {
+    40	        unlink($cacheFile);
+    41	        return null;
+    42	    }
+    43	    
+    44	    return $data['data'];
+    45	}
+    46	
+    47	/**
+    48	 * Set cached data
+    49	 */
+    50	function setCache($key, $data) {
+    51	    global $config;
+    52	    
+    53	    if (!$config['cache_enabled']) return;
+    54	    
+    55	    // Create cache directory if it doesn't exist
+    56	    if (!is_dir($config['cache_dir'])) {
+    57	        mkdir($config['cache_dir'], 0755, true);
+    58	    }
+    59	    
+    60	    $cacheFile = $config['cache_dir'] . '/' . $key . '.json';
+    61	    
+    62	    $cacheData = [
+    63	        'timestamp' => time(),
+    64	        'data' => $data
+    65	    ];
+    66	    
+    67	    file_put_contents($cacheFile, json_encode($cacheData), LOCK_EX);
+    68	}
+    69	
+    70	/**
+    71	 * Fetch data from GitHub API
+    72	 */
+    73	function fetchGitHubRepos($username) {
+    74	    global $config;
+    75	    
+    76	    $url = "https://api.github.com/users/" . urlencode($username) . "/repos?per_page=" . $config['per_page'] . 
+    77	           "&sort=" . $config['sort'] . "&direction=" . $config['direction'];
+    78	    
+    79	    $ch = curl_init();
+    80	    
+    81	    curl_setopt_array($ch, [
+    82	        CURLOPT_URL => $url,
+    83	        CURLOPT_RETURNTRANSFER => true,
+    84	        CURLOPT_FOLLOWLOCATION => true,
+    85	        CURLOPT_SSL_VERIFYPEER => true,
+    86	        CURLOPT_TIMEOUT => 10,
+    87	        CURLOPT_USERAGENT => 'Portfolio-Website/1.0',
+    88	        CURLOPT_HTTPHEADER => [
+    89	            'Accept: application/vnd.github.v3+json'
+    90	        ]
+    91	    ]);
+    92	    
+    93	    $response = curl_exec($ch);
+    94	    $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    95	    $error = curl_error($ch);
+    96	    
+    97	    curl_close($ch);
+    98	    
+    99	    if ($error) {
+   100	        throw new Exception('cURL Error: ' . $error);
+   101	    }
+   102	    
+   103	    if ($httpCode !== 200) {
+   104	        throw new Exception('GitHub API returned HTTP ' . $httpCode);
+   105	    }
+   106	    
+   107	    $data = json_decode($response, true);
+   108	    
+   109	    if (json_last_error() !== JSON_ERROR_NONE) {
+   110	        throw new Exception('JSON decode error: ' . json_last_error_msg());
+   111	    }
+   112	    
+   113	    return $data;
+   114	}
+   115	
+   116	/**
+   117	 * Process and filter repository data
+   118	 */
+   119	function processRepos($repos) {
+   120	    $processed = [];
+   121	    
+   122	    foreach ($repos as $repo) {
+   123	        // Skip forks if desired (uncomment to enable)
+   124	        // if ($repo['fork']) continue;
+   125	        
+   126	        $processed[] = [
+   127	            'id' => $repo['id'],
+   128	            'name' => $repo['name'],
+   129	            'description' => $repo['description'],
+   130	            'html_url' => $repo['html_url'],
+   131	            'stargazers_count' => $repo['stargazers_count'],
+   132	            'forks_count' => $repo['forks_count'],
+   133	            'language' => $repo['language'],
+   134	            'updated_at' => $repo['updated_at'],
+   135	            'created_at' => $repo['created_at']
+   136	        ];
+   137	    }
+   138	    
+   139	    return $processed;
+   140	}
+   141	
+   142	/**
+   143	 * Get GitHub user info
+   144	 */
+   145	function fetchGitHubUser($username) {
+   146	    $url = "https://api.github.com/users/" . urlencode($username);
+   147	    
+   148	    $ch = curl_init();
+   149	    
+   150	    curl_setopt_array($ch, [
+   151	        CURLOPT_URL => $url,
+   152	        CURLOPT_RETURNTRANSFER => true,
+   153	        CURLOPT_FOLLOWLOCATION => true,
+   154	        CURLOPT_SSL_VERIFYPEER => true,
+   155	        CURLOPT_TIMEOUT => 10,
+   156	        CURLOPT_USERAGENT => 'Portfolio-Website/1.0',
+   157	        CURLOPT_HTTPHEADER => [
+   158	            'Accept: application/vnd.github.v3+json'
+   159	        ]
+   160	    ]);
+   161	    
+   162	    $response = curl_exec($ch);
+   163	    curl_close($ch);
+   164	    
+   165	    return json_decode($response, true);
+   166	}
+   167	
+   168	// Main execution
+   169	try {
+   170	    // Get username from query parameter
+   171	    $username = isset($_GET['username']) ? trim($_GET['username']) : '';
+   172	    
+   173	    if (empty($username)) {
+   174	        http_response_code(400);
+   175	        echo json_encode(['error' => 'Username parameter is required']);
+   176	        exit();
+   177	    }
+   178	    
+   179	    // Sanitize username
+   180	    $username = preg_replace('/[^a-zA-Z0-9-]/', '', $username);
+   181	    
+   182	    if (empty($username)) {
+   183	        http_response_code(400);
+   184	        echo json_encode(['error' => 'Invalid username']);
+   185	        exit();
+   186	    }
+   187	    
+   188	    // Create cache key
+   189	    $cacheKey = 'github_repos_' . $username;
+   190	    
+   191	    // Try to get from cache first
+   192	    $cached = getCache($cacheKey);
+   193	    if ($cached !== null) {
+   194	        echo json_encode($cached);
+   195	        exit();
+   196	    }
+   197	    
+   198	    // Fetch from GitHub API
+   199	    $repos = fetchGitHubRepos($username);
+   200	    
+   201	    // Process the data
+   202	    $processedRepos = processRepos($repos);
+   203	    
+   204	    // Cache the result
+   205	    setCache($cacheKey, $processedRepos);
+   206	    
+   207	    // Return the data
+   208	    echo json_encode($processedRepos);
+   209	    
+   210	} catch (Exception $e) {
+   211	    error_log("GitHub API error: " . $e->getMessage());
+   212	    http_response_code(500);
+   213	    echo json_encode(['error' => 'Failed to fetch GitHub data']);
+   214	}
+   215
